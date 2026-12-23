@@ -290,9 +290,6 @@ pub struct ViewIvars {
 	tracking_installed: Cell<bool>,
 	/// Requested cursor.
 	cursor: Cell<Cursor>,
-	/// Cursor last pushed to AppKit (`None` after leaving view or entering a
-	/// webview).
-	applied_cursor: Cell<Option<Cursor>>,
 	/// The pointer is locked ([`StencilView::set_pointer_lock`]).
 	pointer_locked: Cell<bool>,
 	/// Caret rect of the focused text field; `Some` enables text input.
@@ -416,7 +413,6 @@ impl ViewIvars {
 			key_held: Cell::new(false),
 			tracking_installed: Cell::new(false),
 			cursor: Cell::new(Cursor::Default),
-			applied_cursor: Cell::new(None),
 			pointer_locked: Cell::new(false),
 			caret: Cell::new(None),
 			ime: Cell::new(true),
@@ -587,9 +583,8 @@ define_class!(
 
 		#[unsafe(method(cursorUpdate:))]
 		fn cursor_update(&self, event: &NSEvent) {
-			self.ivars().applied_cursor.set(None);
 			if !self.under_web_view(event.locationInWindow()) {
-				self.apply_cursor(self.ivars().cursor.get());
+				ns_cursor(self.ivars().cursor.get()).set();
 			}
 		}
 
@@ -615,7 +610,6 @@ define_class!(
 
 		#[unsafe(method(mouseExited:))]
 		fn mouse_exited(&self, event: &NSEvent) {
-			self.ivars().applied_cursor.set(None);
 			self.dispatch_ns(event, Event::PointerLeave);
 		}
 
@@ -1832,15 +1826,6 @@ impl StencilView {
 		}
 	}
 
-	/// Applies `cursor` to AppKit only when it differs from the last applied
-	/// cursor, avoiding redundant `SLSSetRegisteredCursor` IPC on mouse moves.
-	fn apply_cursor(&self, cursor: Cursor) {
-		if self.ivars().applied_cursor.get() != Some(cursor) {
-			ns_cursor(cursor).set();
-			self.ivars().applied_cursor.set(Some(cursor));
-		}
-	}
-
 	/// Applies a changed cursor, unless a web view takes the pointer (its
 	/// page shows its own); tracking callbacks restore it on re-entry.
 	pub(crate) fn set_cursor(&self, cursor: Cursor) {
@@ -1851,9 +1836,7 @@ impl StencilView {
 			.window()
 			.is_some_and(|window| self.under_web_view(window.mouseLocationOutsideOfEventStream()));
 		if !covered {
-			self.apply_cursor(cursor);
-		} else {
-			self.ivars().applied_cursor.set(None);
+			ns_cursor(cursor).set();
 		}
 	}
 
@@ -2783,9 +2766,7 @@ impl StencilView {
 			return;
 		}
 		if !self.under_web_view(event.locationInWindow()) {
-			self.apply_cursor(self.ivars().cursor.get());
-		} else {
-			self.ivars().applied_cursor.set(None);
+			ns_cursor(self.ivars().cursor.get()).set();
 		}
 		let moved = Event::PointerMove {
 			pos:     self.event_pos(event),
